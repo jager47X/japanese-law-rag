@@ -1,4 +1,4 @@
-"""Build and persist a FAISS index from Japanese law documents using ARF."""
+"""ARFを使用してFAISSインデックスを構築・保存する。"""
 import json
 import os
 import pickle
@@ -30,14 +30,14 @@ def get_client() -> voyageai.Client:
 
 
 def embed_text(text: str) -> list[float]:
-    """Embed a single text string using Voyage AI."""
+    """Voyage AIでテキストを埋め込みベクトルに変換する。"""
     client = get_client()
     result = client.embed([text], model=VOYAGE_MODEL, input_type="document")
     return result.embeddings[0]
 
 
 def build_index() -> None:
-    """Load law data, embed with ARF ingest, and build a FAISS index."""
+    """法令データを読み込み、ARFでインジェストし、FAISSインデックスを構築する。"""
     with open(DATA_PATH, encoding="utf-8") as f:
         raw_docs = json.load(f)
 
@@ -59,7 +59,7 @@ def build_index() -> None:
         embed_fn=embed_text,
         store_fn=store_fn,
     )
-    print(f"Ingest: {result.processed} processed, {result.skipped} skipped, {result.errors} errors")
+    print(f"インジェスト: {result.processed}件処理, {result.skipped}件スキップ, {result.errors}件エラー")
 
     embeddings = []
     docs_for_index = []
@@ -70,7 +70,7 @@ def build_index() -> None:
             docs_for_index.append(doc)
 
     if not embeddings:
-        print("No embeddings to index.")
+        print("埋め込みベクトルがありません。")
         return
 
     matrix = np.array(embeddings, dtype=np.float32)
@@ -86,8 +86,8 @@ def build_index() -> None:
     with open(DOCS_PATH, "wb") as f:
         pickle.dump(docs_for_index, f)
 
-    print(f"FAISS index built: {index.ntotal} vectors, dim={dim}")
-    print(f"Saved to {INDEX_PATH}")
+    print(f"FAISSインデックス構築完了: {index.ntotal}ベクトル, 次元={dim}")
+    print(f"保存先: {INDEX_PATH}")
 
 
 if __name__ == "__main__":

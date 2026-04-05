@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>日本法令 RAG 検索</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: "Hiragino Sans", "Noto Sans JP", sans-serif; background: #f5f5f5; color: #333; }
+    .container { max-width: 800px; margin: 0 auto; padding: 20px; }
+    h1 { text-align: center; margin: 20px 0 8px; font-size: 1.6rem; }
+    .subtitle { text-align: center; color: #888; font-size: 0.85rem; margin-bottom: 24px; }
+    .search-box { display: flex; gap: 8px; margin-bottom: 24px; }
+    .search-box input {
+      flex: 1; padding: 10px 14px; border: 1px solid #ccc; border-radius: 6px;
+      font-size: 1rem; outline: none; transition: border-color 0.2s;
+    }
+    .search-box input:focus { border-color: #4a90d9; }
+    .search-box button {
+      padding: 10px 20px; background: #4a90d9; color: #fff; border: none;
+      border-radius: 6px; font-size: 1rem; cursor: pointer; white-space: nowrap;
+    }
+    .search-box button:hover { background: #3a7bc8; }
+    .search-box button:disabled { background: #aaa; cursor: not-allowed; }
+    .spinner { display: none; text-align: center; padding: 40px; color: #888; }
+    .spinner.active { display: block; }
+    .results { display: flex; flex-direction: column; gap: 12px; }
+    .result-card {
+      background: #fff; border-radius: 8px; padding: 16px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.1); cursor: pointer;
+      transition: box-shadow 0.15s;
+    }
+    .result-card:hover { box-shadow: 0 2px 8px rgba(0,0,0,0.15); }
+    .result-header { display: flex; justify-content: space-between; align-items: center; }
+    .result-title { font-weight: 600; font-size: 1.05rem; }
+    .result-score {
+      font-size: 0.75rem; background: #e8f0fe; color: #4a90d9;
+      padding: 2px 8px; border-radius: 10px;
+    }
+    .result-path { font-size: 0.8rem; color: #888; margin-top: 4px; }
+    .result-body { display: none; margin-top: 12px; }
+    .result-card.open .result-body { display: block; }
+    .result-text {
+      background: #f8f9fa; padding: 12px; border-radius: 6px;
+      border-left: 3px solid #4a90d9; font-size: 0.9rem; line-height: 1.6;
+      margin-bottom: 10px;
+    }
+    .result-summary-label { font-weight: 600; font-size: 0.85rem; margin-bottom: 4px; }
+    .result-summary {
+      background: #f0f7f0; padding: 12px; border-radius: 6px;
+      border-left: 3px solid #5cb85c; font-size: 0.9rem; line-height: 1.6;
+    }
+    .result-meta { font-size: 0.75rem; color: #aaa; margin-top: 8px; }
+    .empty { text-align: center; color: #888; padding: 40px; }
+    .settings { display: flex; justify-content: flex-end; gap: 12px; align-items: center; margin-bottom: 12px; font-size: 0.85rem; }
+    .settings label { color: #666; }
+    .settings select { padding: 4px 8px; border-radius: 4px; border: 1px solid #ccc; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>&#9878; 日本法令 RAG 検索</h1>
+    <p class="subtitle">ARF + FAISS + Voyage AI + OpenAI</p>
+
+    <div class="settings">
+      <label>検索件数:
+        <select id="topk">
+          <option value="3">3</option>
+          <option value="5" selected>5</option>
+          <option value="10">10</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="search-box">
+      <input type="text" id="query" placeholder="例: 表現の自由について教えてください" autofocus />
+      <button id="btn" onclick="doSearch()">検索</button>
+    </div>
+
+    <div class="spinner" id="spinner">検索中...</div>
+    <div class="results" id="results"></div>
+  </div>
+
+  <script>
+    const input = document.getElementById("query");
+    input.addEventListener("keydown", e => { if (e.key === "Enter") doSearch(); });
+
+    async function doSearch() {
+      const q = input.value.trim();
+      if (!q) return;
+
+      const btn = document.getElementById("btn");
+      const spinner = document.getElementById("spinner");
+      const resultsDiv = document.getElementById("results");
+      const topk = document.getElementById("topk").value;
+
+      btn.disabled = true;
+      spinner.classList.add("active");
+      resultsDiv.innerHTML = "";
+
+      try {
+        const res = await fetch("/api/query", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query: q, top_k: parseInt(topk) })
+        });
+        const data = await res.json();
+
+        if (!data.results || data.results.length === 0) {
+          resultsDiv.innerHTML = '<div class="empty">関連する条文が見つかりませんでした。</div>';
+          return;
+        }
+
+        data.results.forEach((r, i) => {
+          const card = document.createElement("div");
+          card.className = "result-card" + (i === 0 ? " open" : "");
+          card.onclick = () => card.classList.toggle("open");
+
+          let html = `
+            <div class="result-header">
+              <span class="result-title">${esc(r.title)}</span>
+              <span class="result-score">スコア: ${r.score.toFixed(3)}</span>
+            </div>`;
+          if (r.path) html += `<div class="result-path">${esc(r.path)}</div>`;
+          html += `<div class="result-body">
+            <div class="result-text">${esc(r.content)}</div>`;
+          if (r.meta_summary) html += `<div class="result-summary-label">概要</div><p style="font-size:0.9rem;margin-bottom:10px">${esc(r.meta_summary)}</p>`;
+          if (r.summary) html += `<div class="result-summary-label">AI解説</div><div class="result-summary">${esc(r.summary)}</div>`;
+          html += `<div class="result-meta">ID: ${esc(r.id)} | 深度: ${r.depth}</div></div>`;
+
+          card.innerHTML = html;
+          resultsDiv.appendChild(card);
+        });
+      } catch (err) {
+        resultsDiv.innerHTML = `<div class="empty">エラーが発生しました: ${esc(err.message)}</div>`;
+      } finally {
+        btn.disabled = false;
+        spinner.classList.remove("active");
+      }
+    }
+
+    function esc(s) {
+      const d = document.createElement("div");
+      d.textContent = s || "";
+      return d.innerHTML;
+    }
+  </script>
+</body>
+</html>

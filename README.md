@@ -1,36 +1,51 @@
 # japanese-law-rag
 
-Japanese law RAG search system using [Advanced RAG Framework (ARF)](https://github.com/jager47X/ARF), FAISS, and Streamlit.
+[Advanced RAG Framework (ARF)](https://github.com/jager47X/ARF) + FAISS + FastAPI による日本法令RAG検索システム。
 
-## Setup
+## セットアップ
 
 ```bash
 pip install -r requirements.txt
 ```
 
-Copy `.env.example` to `.env` and set your API keys:
+`.env.example` を `.env` にコピーしてAPIキーを設定:
 
 ```bash
 cp .env.example .env
 ```
 
-## Build Index
+## インデックス構築
 
 ```bash
 python -m backend.indexer
 ```
 
-## Run
+## MLP再ランキングモデル学習
 
 ```bash
-streamlit run app.py
+python -m backend.train_reranker
 ```
 
-## Architecture
+## 起動
 
-- **Data**: Real Japanese law articles (Constitution, Civil Code, Penal Code, etc.) in `data/japanese_laws.json`
-- **Embedding**: Voyage AI `voyage-3-large` (1024-dim)
-- **Vector Store**: FAISS (inner product search)
-- **RAG Pipeline**: ARF (`advanced-rag-framework`) handles ingestion, triage, and scoring
-- **LLM**: OpenAI GPT-4o-mini for answer generation (optional)
-- **Frontend**: Streamlit
+```bash
+python app.py
+```
+
+ブラウザで http://localhost:8000 を開く。
+
+## アーキテクチャ
+
+- **データ**: 日本の実際の法令条文（憲法・民法・刑法等） `data/japanese_laws.json`
+- **埋め込み**: Voyage AI `voyage-3-large`（1024次元）
+- **ベクトル検索**: FAISS（内積検索）
+- **RAGパイプライン**: ARF（`advanced-rag-framework`）全機能活用
+  - ベクトル検索 + キーワードマッチング統合
+  - MLPリランカーによるコスト最適化ルーティング
+  - LLM検証（不確実候補のスコアブレンディング）
+  - クエリ言い換え再試行
+  - 言い換えグラフキャッシュ
+  - クエリ前処理・モデレーション
+  - 階層構造の親ドキュメント解決
+- **LLM**: OpenAI GPT-4o-mini（回答生成・関連性検証）
+- **フロントエンド**: FastAPI + バニラHTML/JS

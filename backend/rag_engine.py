@@ -1,16 +1,17 @@
-"""RAG engine: FAISS search + full ARF pipeline + OpenAI + Voyage embeddings.
+"""RAGエンジン: FAISS検索 + ARF全機能パイプライン + OpenAI + Voyage AI
 
-Uses all applicable ARF features:
-- search_fn: FAISS vector search
-- embed_fn: Voyage AI embeddings
-- llm_fn: OpenAI LLM verification for uncertain candidates (score blending)
-- rephrase_fn: OpenAI query rephrasing on empty results
-- preprocess_fn: Query normalization
-- keyword_fn: Simple keyword matching merged with vector search
-- moderate_fn: Basic query moderation
-- summarize_fn: OpenAI answer generation
-- resolve_fn: Parent document resolution from hierarchy
-- cache_lookup/cache_store/link_fn: In-memory rephrase-graph cache
+ARFの全機能を活用:
+- search_fn: FAISSベクトル検索
+- embed_fn: Voyage AI埋め込み
+- llm_fn: OpenAIによる不確実候補のLLM検証（スコアブレンディング）
+- predict_fn: MLP再ランキングモデルによるコスト最適化ルーティング
+- rephrase_fn: 結果なし時のOpenAIクエリ言い換え
+- preprocess_fn: クエリ正規化
+- keyword_fn: キーワードマッチングとベクトル結果の統合
+- moderate_fn: クエリ検証
+- summarize_fn: OpenAI回答生成
+- resolve_fn: 階層構造の親ドキュメント解決
+- cache_lookup/cache_store/link_fn: インメモリ言い換えグラフキャッシュ
 """
 import os
 import pickle
@@ -35,12 +36,15 @@ _index: faiss.Index | None = None
 _docs: list[dict] | None = None
 _pipeline: Pipeline | None = None
 
-# In-memory rephrase-graph cache
+# インメモリ言い換えグラフキャッシュ
 _query_cache: dict[str, dict] = {}
+
+# MLPリランカーモデルのパス
+RERANKER_PATH = os.path.join(os.path.dirname(__file__), "..", "index", "reranker.joblib")
 
 
 # --------------------------------------------------------------------------
-# Clients & index loading
+# クライアント・インデックス読み込み
 # --------------------------------------------------------------------------
 
 def _get_voyage_client() -> voyageai.Client:
@@ -69,19 +73,27 @@ def _load_index() -> tuple[faiss.Index, list[dict]]:
     return _index, _docs
 
 
+def _load_predict_fn():
+    """学習済みMLP再ランキングモデルを読み込み、predict_fnとして返す。"""
+    if not os.path.exists(RERANKER_PATH):
+        return None
+    from arf.trainer import load_reranker
+    return load_reranker(RERANKER_PATH)
+
+
 # --------------------------------------------------------------------------
-# ARF function slots
+# ARF関数スロット
 # --------------------------------------------------------------------------
 
 def embed_query(text: str) -> list[float]:
-    """Embed a query string using Voyage AI."""
+    """Voyage AIでクエリ文字列を埋め込みベクトルに変換する。"""
     client = _get_voyage_client()
     result = client.embed([text], model=VOYAGE_MODEL, input_type="query")
     return result.embeddings[0]
 
 
 def search_fn(embedding: list[float], top_k: int) -> list[tuple[dict, float]]:
-    """FAISS similarity search."""
+    """FAISS類似度検索。"""
     index, docs = _load_index()
     query_vec = np.array([embedding], dtype=np.float32)
     faiss.normalize_L2(query_vec)
@@ -96,10 +108,10 @@ def search_fn(embedding: list[float], top_k: int) -> list[tuple[dict, float]]:
 
 
 def keyword_fn(query: str) -> list[tuple[dict, float]]:
-    """Simple keyword matching against all indexed documents.
+    """全インデックス文書に対するキーワードマッチング。
 
-    Returns documents whose title or text contains query terms,
-    scored by term overlap ratio. ARF merges these with vector results.
+    タイトルまたは本文にクエリ語を含む文書を返す。
+    ARFがベクトル検索結果と重複排除・統合する。
     """
     _, docs = _load_index()
     query_tokens = set(re.findall(r"\w+", query.lower()))
@@ -123,10 +135,10 @@ def keyword_fn(query: str) -> list[tuple[dict, float]]:
 
 
 def preprocess_fn(query: str) -> str:
-    """Normalize the query text before processing."""
+    """検索前にクエリテキストを正規化する。"""
     query = query.strip()
     query = re.sub(r"\s+", " ", query)
-    # Normalize common legal query patterns
+    # よくある質問パターンの末尾を除去
     query = query.replace("について教えて", "")
     query = query.replace("とは何ですか", "")
     query = query.replace("を説明してください", "")
@@ -134,7 +146,7 @@ def preprocess_fn(query: str) -> str:
 
 
 def moderate_fn(query: str) -> bool:
-    """Basic content moderation — returns True if the query is safe."""
+    """基本的なクエリ検証。Trueなら安全。"""
     if not query or len(query.strip()) < 2:
         return False
     if len(query) > 1000:
@@ -143,10 +155,10 @@ def moderate_fn(query: str) -> bool:
 
 
 def llm_fn(query: str, document: dict) -> str:
-    """LLM-based relevance verification for uncertain candidates.
+    """不確実候補に対するLLM関連性検証。
 
-    Returns a score string (0-9) that ARF's score_parser will parse
-    and blend with the retrieval score.
+    0-9のスコア文字列を返す。ARFのscore_parserがパースし、
+    検索スコアとブレンディングする。
     """
     client = _get_openai_client()
     if client is None:
@@ -179,9 +191,9 @@ Score:"""
 
 
 def rephrase_fn(query: str, previous_attempts: list[str]) -> Optional[str]:
-    """Rephrase a query using OpenAI when no results are found.
+    """結果なし時にOpenAIでクエリを言い換える。
 
-    ARF calls this automatically and retries the search with the rephrased query.
+    ARFが自動的にこれを呼び出し、言い換えたクエリで再検索する。
     """
     client = _get_openai_client()
     if client is None:
@@ -208,7 +220,7 @@ def rephrase_fn(query: str, previous_attempts: list[str]) -> Optional[str]:
 
 
 def resolve_fn(parent_id: str) -> Optional[dict]:
-    """Resolve a parent document by ID for hierarchy traversal."""
+    """IDで親ドキュメントを検索し、階層構造を辿る。"""
     _, docs = _load_index()
     for doc in docs:
         if doc.get("id") == parent_id:
@@ -217,7 +229,7 @@ def resolve_fn(parent_id: str) -> Optional[dict]:
 
 
 def summarize_fn(query: str, doc, context_list) -> str:
-    """Generate an answer using OpenAI given the query and retrieved document."""
+    """OpenAIでクエリと検索結果から回答を生成する。"""
     client = _get_openai_client()
     if client is None:
         return ""
@@ -251,21 +263,21 @@ def summarize_fn(query: str, doc, context_list) -> str:
 
 
 # --------------------------------------------------------------------------
-# Cache functions (in-memory rephrase-graph cache)
+# キャッシュ関数（インメモリ言い換えグラフ）
 # --------------------------------------------------------------------------
 
 def cache_lookup(query: str) -> Optional[dict]:
-    """Look up cached results for a query in the rephrase graph."""
+    """言い換えグラフからキャッシュ結果を検索する。"""
     return _query_cache.get(query.lower())
 
 
 def cache_store(query: str, results: list) -> None:
-    """Store results in the rephrase-graph cache."""
+    """言い換えグラフにクエリ結果を保存する。"""
     _query_cache[query.lower()] = {"results": results}
 
 
 def link_fn(source_query: str, target_query: str) -> None:
-    """Link two queries in the rephrase graph."""
+    """言い換えグラフで二つのクエリをリンクする。"""
     key = source_query.lower()
     node = _query_cache.get(key, {})
     node["next"] = target_query.lower()
@@ -273,11 +285,11 @@ def link_fn(source_query: str, target_query: str) -> None:
 
 
 # --------------------------------------------------------------------------
-# Pipeline setup
+# パイプライン構築
 # --------------------------------------------------------------------------
 
 def get_pipeline() -> Pipeline:
-    """Get or create the ARF pipeline with all function slots wired up."""
+    """ARFパイプラインを全機能スロットを接続して構築・取得する。"""
     global _pipeline
     if _pipeline is not None:
         return _pipeline
@@ -297,27 +309,30 @@ def get_pipeline() -> Pipeline:
     )
 
     has_openai = _get_openai_client() is not None
+    predict_fn = _load_predict_fn()
 
     _pipeline = Pipeline(
         doc_config=config,
         triage=triage,
-        # Required
+        # 必須: ベクトル検索と埋め込み
         search_fn=search_fn,
         embed_fn=embed_query,
-        # LLM verification for uncertain candidates (score blending)
+        # MLP再ランキング（コスト最適化ルーティング）
+        predict_fn=predict_fn,
+        # LLM検証（不確実候補のスコアブレンディング）
         llm_fn=llm_fn if has_openai else None,
-        # Query preprocessing & moderation
+        # クエリ前処理・モデレーション
         preprocess_fn=preprocess_fn,
         moderate_fn=moderate_fn,
-        # Keyword matching merged with vector results
+        # キーワードマッチング（ベクトル結果と統合）
         keyword_fn=keyword_fn,
-        # Rephrase & retry on empty results
+        # 言い換え再試行
         rephrase_fn=rephrase_fn if has_openai else None,
-        # Parent document resolution
+        # 親ドキュメント解決
         resolve_fn=resolve_fn,
-        # Answer generation
+        # 回答生成
         summarize_fn=summarize_fn if has_openai else None,
-        # Rephrase-graph cache
+        # 言い換えグラフキャッシュ
         cache_lookup=cache_lookup,
         cache_store=cache_store,
         link_fn=link_fn,
@@ -326,6 +341,6 @@ def get_pipeline() -> Pipeline:
 
 
 def query(user_query: str, top_k: int = 5) -> list[dict]:
-    """Run a RAG query and return results."""
+    """RAGクエリを実行し結果を返す。"""
     pipeline = get_pipeline()
     return pipeline.run(user_query, top_k=top_k)
