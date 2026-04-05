@@ -1,4 +1,8 @@
-"""ARFを使用してFAISSインデックスを構築・保存する。"""
+"""ARFを使用してFAISSインデックスを構築・保存する。
+
+大規模データセット（数万条文）に対応するため、
+Voyage AIの埋め込みをバッチ処理で行う。
+"""
 import json
 import os
 import pickle
@@ -18,6 +22,7 @@ INDEX_PATH = os.path.join(INDEX_DIR, "faiss.index")
 DOCS_PATH = os.path.join(INDEX_DIR, "documents.pkl")
 
 VOYAGE_MODEL = "voyage-3-large"
+EMBED_BATCH_SIZE = 128  # Voyage AIのバッチ上限
 
 _client: voyageai.Client | None = None
 
@@ -36,10 +41,27 @@ def embed_text(text: str) -> list[float]:
     return result.embeddings[0]
 
 
+def embed_texts_batch(texts: list[str]) -> list[list[float]]:
+    """Voyage AIでテキストをバッチ埋め込みする。"""
+    client = get_client()
+    all_embeddings = []
+    for i in range(0, len(texts), EMBED_BATCH_SIZE):
+        batch = texts[i:i + EMBED_BATCH_SIZE]
+        result = client.embed(batch, model=VOYAGE_MODEL, input_type="document")
+        all_embeddings.extend(result.embeddings)
+        if i + EMBED_BATCH_SIZE < len(texts):
+            print(f"\r  埋め込み: {min(i + EMBED_BATCH_SIZE, len(texts))}/{len(texts)}", end="", flush=True)
+    if len(texts) > EMBED_BATCH_SIZE:
+        print()
+    return all_embeddings
+
+
 def build_index() -> None:
     """法令データを読み込み、ARFでインジェストし、FAISSインデックスを構築する。"""
     with open(DATA_PATH, encoding="utf-8") as f:
         raw_docs = json.load(f)
+
+    print(f"法令データ読み込み: {len(raw_docs)}件")
 
     config = DocumentConfig(
         id_field="id",
@@ -76,9 +98,20 @@ def build_index() -> None:
     matrix = np.array(embeddings, dtype=np.float32)
     dim = matrix.shape[1]
 
-    index = faiss.IndexFlatIP(dim)
-    faiss.normalize_L2(matrix)
-    index.add(matrix)
+    # 大規模データ: IVFインデックスを使用（1万以上のベクトル）
+    if matrix.shape[0] >= 10000:
+        nlist = min(int(np.sqrt(matrix.shape[0])), 1024)
+        quantizer = faiss.IndexFlatIP(dim)
+        index = faiss.IndexIVFFlat(quantizer, dim, nlist, faiss.METRIC_INNER_PRODUCT)
+        faiss.normalize_L2(matrix)
+        index.train(matrix)
+        index.add(matrix)
+        index.nprobe = min(nlist // 4, 64)
+        print(f"IVFインデックス構築: nlist={nlist}, nprobe={index.nprobe}")
+    else:
+        index = faiss.IndexFlatIP(dim)
+        faiss.normalize_L2(matrix)
+        index.add(matrix)
 
     os.makedirs(INDEX_DIR, exist_ok=True)
     faiss.write_index(index, INDEX_PATH)

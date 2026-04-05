@@ -14,6 +14,26 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
+## 法令データ取得
+
+e-Gov法令APIから全法令（約9,300件）をダウンロードし `data/japanese_laws.json` に保存:
+
+```bash
+# 全法令を一括ダウンロード（推奨）
+python -m backend.fetch_laws
+
+# 憲法・法律のみ
+python -m backend.fetch_laws --category 2
+
+# テスト用に100件まで
+python -m backend.fetch_laws --limit 100
+
+# API経由で取得（フォールバック）
+python -m backend.fetch_laws --api --category 2
+```
+
+カテゴリ: 1=全法令, 2=憲法・法律, 3=政令・勅令, 4=府省令・規則
+
 ## インデックス構築
 
 ```bash
@@ -36,7 +56,7 @@ python app.py
 
 ## アーキテクチャ
 
-- **データ**: 日本の実際の法令条文（憲法・民法・刑法等） `data/japanese_laws.json`
+- **データ**: e-Gov法令API経由で取得した全法令条文（約9,300法令） `data/japanese_laws.json`
 - **埋め込み**: Voyage AI `voyage-3-large`（1024次元）
 - **ベクトル検索**: FAISS（内積検索）
 - **RAGパイプライン**: ARF（`advanced-rag-framework`）全機能活用

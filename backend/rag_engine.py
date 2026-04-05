@@ -68,6 +68,9 @@ def _load_index() -> tuple[faiss.Index, list[dict]]:
     global _index, _docs
     if _index is None:
         _index = faiss.read_index(INDEX_PATH)
+        # IVFインデックスの場合、nprobeを設定
+        if hasattr(_index, "nprobe"):
+            _index.nprobe = min(64, _index.nlist // 4) if hasattr(_index, "nlist") else 16
         with open(DOCS_PATH, "rb") as f:
             _docs = pickle.load(f)
     return _index, _docs
