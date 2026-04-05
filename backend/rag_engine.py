@@ -302,10 +302,10 @@ def get_pipeline() -> Pipeline:
     )
 
     triage = Triage(
-        min_score=0.20,
-        accept_threshold=0.50,
-        verify_threshold=0.30,
-        gap=0.30,
+        min_score=0.10,
+        accept_threshold=0.40,
+        verify_threshold=0.20,
+        gap=0.40,
     )
 
     has_openai = _get_openai_client() is not None
@@ -336,6 +336,8 @@ def get_pipeline() -> Pipeline:
         cache_lookup=cache_lookup,
         cache_store=cache_store,
         link_fn=link_fn,
+        # MLP確率ゾーン（低めに設定し、不確実な候補をLLM検証に回す）
+        predict_zones=(0.02, 0.15),
     )
     return _pipeline
 
