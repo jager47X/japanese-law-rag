@@ -1,31 +1,30 @@
-"""RAG engine: FAISS search + ARF pipeline + OpenAI summarization."""
+"""RAG engine: FAISS search + ARF pipeline + OpenAI summarization + Voyage embeddings."""
 import os
 import pickle
 
 import faiss
 import numpy as np
+import voyageai
 from dotenv import load_dotenv
 from openai import OpenAI
 
 from arf import DocumentConfig, Pipeline, Triage
 
-from backend.indexer import INDEX_PATH, DOCS_PATH, MODEL_NAME
+from backend.indexer import INDEX_PATH, DOCS_PATH, VOYAGE_MODEL
 
 load_dotenv()
 
-from sentence_transformers import SentenceTransformer
-
-_model: SentenceTransformer | None = None
+_voyage_client: voyageai.Client | None = None
 _index: faiss.Index | None = None
 _docs: list[dict] | None = None
 _pipeline: Pipeline | None = None
 
 
-def _get_model() -> SentenceTransformer:
-    global _model
-    if _model is None:
-        _model = SentenceTransformer(MODEL_NAME)
-    return _model
+def _get_voyage_client() -> voyageai.Client:
+    global _voyage_client
+    if _voyage_client is None:
+        _voyage_client = voyageai.Client(api_key=os.getenv("VOYAGE_API_KEY"))
+    return _voyage_client
 
 
 def _load_index() -> tuple[faiss.Index, list[dict]]:
@@ -38,10 +37,10 @@ def _load_index() -> tuple[faiss.Index, list[dict]]:
 
 
 def embed_query(text: str) -> list[float]:
-    """Embed a query string."""
-    model = _get_model()
-    vec = model.encode(f"query: {text}", normalize_embeddings=True)
-    return vec.tolist()
+    """Embed a query string using Voyage AI."""
+    client = _get_voyage_client()
+    result = client.embed([text], model=VOYAGE_MODEL, input_type="query")
+    return result.embeddings[0]
 
 
 def search_fn(embedding: list[float], top_k: int) -> list[tuple[dict, float]]:
