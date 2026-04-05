@@ -1,6 +1,6 @@
 # japanese-law-rag
 
-[Advanced RAG Framework (ARF)](https://github.com/jager47X/ARF) + FAISS + FastAPI による日本法令RAG検索システム。
+[Advanced RAG Framework (ARF)](https://github.com/jager47X/ARF) + FAISS + LangChain + FastAPI による日本法令RAGチャットシステム。
 
 ## セットアップ
 
@@ -67,5 +67,6 @@ python app.py
   - 言い換えグラフキャッシュ
   - クエリ前処理・モデレーション
   - 階層構造の親ドキュメント解決
+- **チャット**: LangChain（会話履歴管理・RAG統合）
 - **LLM**: OpenAI GPT-4o-mini（回答生成・関連性検証）
-- **フロントエンド**: FastAPI + バニラHTML/JS
+- **フロントエンド**: FastAPI + チャットUI（バニラHTML/JS）

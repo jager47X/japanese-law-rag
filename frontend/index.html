@@ -3,139 +3,296 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>日本法令 RAG 検索</title>
+  <title>日本法令 RAG チャット</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    body { font-family: "Hiragino Sans", "Noto Sans JP", sans-serif; background: #f5f5f5; color: #333; }
-    .container { max-width: 800px; margin: 0 auto; padding: 20px; }
-    h1 { text-align: center; margin: 20px 0 8px; font-size: 1.6rem; }
-    .subtitle { text-align: center; color: #888; font-size: 0.85rem; margin-bottom: 24px; }
-    .search-box { display: flex; gap: 8px; margin-bottom: 24px; }
-    .search-box input {
-      flex: 1; padding: 10px 14px; border: 1px solid #ccc; border-radius: 6px;
-      font-size: 1rem; outline: none; transition: border-color 0.2s;
+    body {
+      font-family: "Hiragino Sans", "Noto Sans JP", sans-serif;
+      background: #f5f5f5; color: #333;
+      height: 100vh; display: flex; flex-direction: column;
     }
-    .search-box input:focus { border-color: #4a90d9; }
-    .search-box button {
+
+    /* ヘッダー */
+    .header {
+      background: #fff; border-bottom: 1px solid #e0e0e0;
+      padding: 12px 20px; display: flex; align-items: center;
+      justify-content: space-between; flex-shrink: 0;
+    }
+    .header h1 { font-size: 1.2rem; }
+    .header-actions { display: flex; gap: 8px; align-items: center; }
+    .header-actions button {
+      padding: 6px 14px; border: 1px solid #ccc; border-radius: 6px;
+      background: #fff; cursor: pointer; font-size: 0.85rem;
+    }
+    .header-actions button:hover { background: #f0f0f0; }
+
+    /* チャットエリア */
+    .chat-area {
+      flex: 1; overflow-y: auto; padding: 20px;
+      display: flex; flex-direction: column; gap: 16px;
+    }
+
+    /* メッセージ */
+    .message { max-width: 80%; display: flex; flex-direction: column; gap: 6px; }
+    .message.user { align-self: flex-end; }
+    .message.assistant { align-self: flex-start; }
+
+    .message-bubble {
+      padding: 12px 16px; border-radius: 16px;
+      font-size: 0.95rem; line-height: 1.7; white-space: pre-wrap;
+    }
+    .message.user .message-bubble {
+      background: #4a90d9; color: #fff; border-bottom-right-radius: 4px;
+    }
+    .message.assistant .message-bubble {
+      background: #fff; border: 1px solid #e0e0e0; border-bottom-left-radius: 4px;
+    }
+
+    /* ソース（条文参照） */
+    .sources {
+      display: flex; flex-direction: column; gap: 4px;
+      max-width: 80%; align-self: flex-start;
+    }
+    .sources-toggle {
+      font-size: 0.8rem; color: #4a90d9; cursor: pointer;
+      background: none; border: none; text-align: left; padding: 0;
+    }
+    .sources-toggle:hover { text-decoration: underline; }
+    .sources-list { display: none; }
+    .sources-list.open { display: flex; flex-direction: column; gap: 4px; }
+    .source-card {
+      background: #f8f9fa; border-left: 3px solid #4a90d9;
+      padding: 8px 12px; border-radius: 0 6px 6px 0;
+      font-size: 0.8rem; line-height: 1.5;
+    }
+    .source-title { font-weight: 600; color: #4a90d9; }
+    .source-text { color: #666; margin-top: 4px; }
+    .source-score { color: #aaa; font-size: 0.75rem; }
+
+    /* 入力エリア */
+    .input-area {
+      background: #fff; border-top: 1px solid #e0e0e0;
+      padding: 16px 20px; flex-shrink: 0;
+    }
+    .input-row { display: flex; gap: 8px; max-width: 900px; margin: 0 auto; }
+    .input-row textarea {
+      flex: 1; padding: 10px 14px; border: 1px solid #ccc; border-radius: 12px;
+      font-size: 1rem; font-family: inherit; outline: none;
+      resize: none; min-height: 44px; max-height: 120px;
+      transition: border-color 0.2s; line-height: 1.5;
+    }
+    .input-row textarea:focus { border-color: #4a90d9; }
+    .input-row button {
       padding: 10px 20px; background: #4a90d9; color: #fff; border: none;
-      border-radius: 6px; font-size: 1rem; cursor: pointer; white-space: nowrap;
+      border-radius: 12px; font-size: 1rem; cursor: pointer;
+      white-space: nowrap; align-self: flex-end;
     }
-    .search-box button:hover { background: #3a7bc8; }
-    .search-box button:disabled { background: #aaa; cursor: not-allowed; }
-    .spinner { display: none; text-align: center; padding: 40px; color: #888; }
-    .spinner.active { display: block; }
-    .results { display: flex; flex-direction: column; gap: 12px; }
-    .result-card {
-      background: #fff; border-radius: 8px; padding: 16px;
-      box-shadow: 0 1px 3px rgba(0,0,0,0.1); cursor: pointer;
-      transition: box-shadow 0.15s;
+    .input-row button:hover { background: #3a7bc8; }
+    .input-row button:disabled { background: #aaa; cursor: not-allowed; }
+
+    /* タイピングインジケータ */
+    .typing { display: flex; gap: 4px; padding: 12px 16px; }
+    .typing span {
+      width: 8px; height: 8px; background: #ccc; border-radius: 50%;
+      animation: blink 1.4s infinite both;
     }
-    .result-card:hover { box-shadow: 0 2px 8px rgba(0,0,0,0.15); }
-    .result-header { display: flex; justify-content: space-between; align-items: center; }
-    .result-title { font-weight: 600; font-size: 1.05rem; }
-    .result-score {
-      font-size: 0.75rem; background: #e8f0fe; color: #4a90d9;
-      padding: 2px 8px; border-radius: 10px;
+    .typing span:nth-child(2) { animation-delay: 0.2s; }
+    .typing span:nth-child(3) { animation-delay: 0.4s; }
+    @keyframes blink {
+      0%, 80%, 100% { opacity: 0.3; }
+      40% { opacity: 1; }
     }
-    .result-path { font-size: 0.8rem; color: #888; margin-top: 4px; }
-    .result-body { display: none; margin-top: 12px; }
-    .result-card.open .result-body { display: block; }
-    .result-text {
-      background: #f8f9fa; padding: 12px; border-radius: 6px;
-      border-left: 3px solid #4a90d9; font-size: 0.9rem; line-height: 1.6;
-      margin-bottom: 10px;
+
+    /* ウェルカム */
+    .welcome {
+      text-align: center; color: #888; padding: 60px 20px;
+      display: flex; flex-direction: column; align-items: center; gap: 12px;
     }
-    .result-summary-label { font-weight: 600; font-size: 0.85rem; margin-bottom: 4px; }
-    .result-summary {
-      background: #f0f7f0; padding: 12px; border-radius: 6px;
-      border-left: 3px solid #5cb85c; font-size: 0.9rem; line-height: 1.6;
+    .welcome h2 { font-size: 1.4rem; color: #555; }
+    .welcome p { font-size: 0.9rem; max-width: 500px; line-height: 1.6; }
+    .examples { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 8px; }
+    .example-chip {
+      padding: 8px 16px; background: #fff; border: 1px solid #ddd;
+      border-radius: 20px; font-size: 0.85rem; cursor: pointer;
+      transition: all 0.15s;
     }
-    .result-meta { font-size: 0.75rem; color: #aaa; margin-top: 8px; }
-    .empty { text-align: center; color: #888; padding: 40px; }
-    .settings { display: flex; justify-content: flex-end; gap: 12px; align-items: center; margin-bottom: 12px; font-size: 0.85rem; }
-    .settings label { color: #666; }
-    .settings select { padding: 4px 8px; border-radius: 4px; border: 1px solid #ccc; }
+    .example-chip:hover { border-color: #4a90d9; color: #4a90d9; }
   </style>
 </head>
 <body>
-  <div class="container">
-    <h1>&#9878; 日本法令 RAG 検索</h1>
-    <p class="subtitle">ARF + FAISS + Voyage AI + OpenAI</p>
-
-    <div class="settings">
-      <label>検索件数:
-        <select id="topk">
-          <option value="3">3</option>
-          <option value="5" selected>5</option>
-          <option value="10">10</option>
-        </select>
-      </label>
+  <div class="header">
+    <h1>&#9878; 日本法令 RAG チャット</h1>
+    <div class="header-actions">
+      <button onclick="clearChat()">新しい会話</button>
     </div>
+  </div>
 
-    <div class="search-box">
-      <input type="text" id="query" placeholder="例: 表現の自由について教えてください" autofocus />
-      <button id="btn" onclick="doSearch()">検索</button>
+  <div class="chat-area" id="chatArea">
+    <div class="welcome" id="welcome">
+      <h2>日本法令について質問してください</h2>
+      <p>憲法・民法・刑法・労働法・商法・会社法など、日本の法令条文に基づいて回答します。</p>
+      <div class="examples">
+        <div class="example-chip" onclick="sendExample(this)">表現の自由とは？</div>
+        <div class="example-chip" onclick="sendExample(this)">正当防衛の要件を教えて</div>
+        <div class="example-chip" onclick="sendExample(this)">不法行為の損害賠償について</div>
+        <div class="example-chip" onclick="sendExample(this)">労働時間の上限は？</div>
+      </div>
     </div>
+  </div>
 
-    <div class="spinner" id="spinner">検索中...</div>
-    <div class="results" id="results"></div>
+  <div class="input-area">
+    <div class="input-row">
+      <textarea id="input" placeholder="法令に関する質問を入力..." rows="1"
+                onkeydown="handleKey(event)" oninput="autoResize(this)"></textarea>
+      <button id="sendBtn" onclick="sendMessage()">送信</button>
+    </div>
   </div>
 
   <script>
-    const input = document.getElementById("query");
-    input.addEventListener("keydown", e => { if (e.key === "Enter") doSearch(); });
+    let sessionId = null;
+    let isLoading = false;
 
-    async function doSearch() {
-      const q = input.value.trim();
-      if (!q) return;
+    const chatArea = document.getElementById("chatArea");
+    const input = document.getElementById("input");
+    const sendBtn = document.getElementById("sendBtn");
+    const welcome = document.getElementById("welcome");
 
-      const btn = document.getElementById("btn");
-      const spinner = document.getElementById("spinner");
-      const resultsDiv = document.getElementById("results");
-      const topk = document.getElementById("topk").value;
+    function handleKey(e) {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendMessage();
+      }
+    }
 
-      btn.disabled = true;
-      spinner.classList.add("active");
-      resultsDiv.innerHTML = "";
+    function autoResize(el) {
+      el.style.height = "auto";
+      el.style.height = Math.min(el.scrollHeight, 120) + "px";
+    }
+
+    function sendExample(el) {
+      input.value = el.textContent;
+      sendMessage();
+    }
+
+    function addMessage(role, text) {
+      const div = document.createElement("div");
+      div.className = `message ${role}`;
+      div.innerHTML = `<div class="message-bubble">${esc(text)}</div>`;
+      chatArea.appendChild(div);
+      scrollToBottom();
+      return div;
+    }
+
+    function addSources(sources) {
+      if (!sources || sources.length === 0) return;
+
+      const container = document.createElement("div");
+      container.className = "sources";
+
+      const toggle = document.createElement("button");
+      toggle.className = "sources-toggle";
+      toggle.textContent = `参照条文を表示 (${sources.length}件)`;
+      toggle.onclick = () => {
+        list.classList.toggle("open");
+        toggle.textContent = list.classList.contains("open")
+          ? `参照条文を非表示`
+          : `参照条文を表示 (${sources.length}件)`;
+      };
+
+      const list = document.createElement("div");
+      list.className = "sources-list";
+
+      sources.forEach(s => {
+        const card = document.createElement("div");
+        card.className = "source-card";
+        const contentPreview = (s.content || "").substring(0, 150);
+        card.innerHTML = `
+          <div class="source-title">${esc(s.title)}</div>
+          <div class="source-text">${esc(contentPreview)}${s.content && s.content.length > 150 ? "..." : ""}</div>
+          <div class="source-score">スコア: ${(s.score || 0).toFixed(3)}</div>
+        `;
+        list.appendChild(card);
+      });
+
+      container.appendChild(toggle);
+      container.appendChild(list);
+      chatArea.appendChild(container);
+      scrollToBottom();
+    }
+
+    function addTyping() {
+      const div = document.createElement("div");
+      div.className = "message assistant";
+      div.id = "typing";
+      div.innerHTML = `<div class="typing"><span></span><span></span><span></span></div>`;
+      chatArea.appendChild(div);
+      scrollToBottom();
+    }
+
+    function removeTyping() {
+      const el = document.getElementById("typing");
+      if (el) el.remove();
+    }
+
+    function scrollToBottom() {
+      chatArea.scrollTop = chatArea.scrollHeight;
+    }
+
+    async function sendMessage() {
+      const text = input.value.trim();
+      if (!text || isLoading) return;
+
+      // ウェルカム非表示
+      if (welcome) welcome.style.display = "none";
+
+      isLoading = true;
+      sendBtn.disabled = true;
+      input.value = "";
+      input.style.height = "auto";
+
+      addMessage("user", text);
+      addTyping();
 
       try {
-        const res = await fetch("/api/query", {
+        const res = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ query: q, top_k: parseInt(topk) })
+          body: JSON.stringify({
+            message: text,
+            session_id: sessionId,
+            top_k: 5
+          })
         });
         const data = await res.json();
 
-        if (!data.results || data.results.length === 0) {
-          resultsDiv.innerHTML = '<div class="empty">関連する条文が見つかりませんでした。</div>';
-          return;
+        removeTyping();
+        sessionId = data.session_id;
+
+        addMessage("assistant", data.answer);
+        if (!data.no_results) {
+          addSources(data.sources);
         }
-
-        data.results.forEach((r, i) => {
-          const card = document.createElement("div");
-          card.className = "result-card" + (i === 0 ? " open" : "");
-          card.onclick = () => card.classList.toggle("open");
-
-          let html = `
-            <div class="result-header">
-              <span class="result-title">${esc(r.title)}</span>
-              <span class="result-score">スコア: ${r.score.toFixed(3)}</span>
-            </div>`;
-          if (r.path) html += `<div class="result-path">${esc(r.path)}</div>`;
-          html += `<div class="result-body">
-            <div class="result-text">${esc(r.content)}</div>`;
-          if (r.meta_summary) html += `<div class="result-summary-label">概要</div><p style="font-size:0.9rem;margin-bottom:10px">${esc(r.meta_summary)}</p>`;
-          if (r.summary) html += `<div class="result-summary-label">AI解説</div><div class="result-summary">${esc(r.summary)}</div>`;
-          html += `<div class="result-meta">ID: ${esc(r.id)} | 深度: ${r.depth}</div></div>`;
-
-          card.innerHTML = html;
-          resultsDiv.appendChild(card);
-        });
       } catch (err) {
-        resultsDiv.innerHTML = `<div class="empty">エラーが発生しました: ${esc(err.message)}</div>`;
+        removeTyping();
+        addMessage("assistant", `エラーが発生しました: ${err.message}`);
       } finally {
-        btn.disabled = false;
-        spinner.classList.remove("active");
+        isLoading = false;
+        sendBtn.disabled = false;
+        input.focus();
+      }
+    }
+
+    async function clearChat() {
+      if (sessionId) {
+        try {
+          await fetch(`/api/clear?session_id=${sessionId}`, { method: "POST" });
+        } catch {}
+      }
+      sessionId = null;
+      chatArea.innerHTML = "";
+      if (welcome) {
+        chatArea.appendChild(welcome);
+        welcome.style.display = "";
       }
     }
 
@@ -144,6 +301,8 @@
       d.textContent = s || "";
       return d.innerHTML;
     }
+
+    input.focus();
   </script>
 </body>
 </html>
